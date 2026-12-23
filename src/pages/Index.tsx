@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { Progress } from "@/components/ui/progress";
+import { useVideoBuffer, validBufferSeconds, type BufferRequest } from "@/hooks/use-video-buffer";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -32,6 +34,13 @@ const Index = () => {
   const [playbackRate, setPlaybackRate] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const { toast } = useToast();
+  const [bufferSeconds, setBufferSeconds] = useState(30);
+  const [customBuffer, setCustomBuffer] = useState(false);
+  const [customSeconds, setCustomSeconds] = useState("60");
+  const [bufferRequest, setBufferRequest] = useState<BufferRequest | null>(null);
+  const bufferId = useRef(0);
+  const buffer = useVideoBuffer(videoRef, playingUrl, bufferRequest);
+
 
   const SPEEDS = [1, 1.5, 2, 4, 8, 16];
 
@@ -107,11 +116,21 @@ const Index = () => {
 
   const handlePlay = () => {
     if (videoUrl.trim()) {
-      setPlayingUrl(videoUrl);
+      setBufferRequest(null);
+      setPlayingUrl(videoUrl.trim());
     }
   };
 
+  const handleBuffer = () => {
+    const url = videoUrl.trim() || playingUrl;
+    const seconds = customBuffer ? Number(customSeconds) : bufferSeconds;
+    if (!url || isYouTubeUrl(url) || isSubtitleFile(url) || !validBufferSeconds(seconds)) return;
+    setPlayingUrl(url);
+    setBufferRequest({ id: ++bufferId.current, seconds });
+  };
+
   const handleClear = () => {
+    setBufferRequest(null);
     setVideoUrl("");
     setPlayingUrl("");
     window.history.replaceState({}, "", window.location.pathname);
@@ -201,6 +220,7 @@ const Index = () => {
       fetchPublicVideos();
       
       // Play the uploaded video
+      setBufferRequest(null);
       setPlayingUrl(data.publicUrl);
     } catch (err: any) {
       toast({
@@ -214,11 +234,13 @@ const Index = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl space-y-6 animate-fade-in">
-        <div className="flex gap-4 items-center">
+    <div className="player-page">
+      <div className="player-shell animate-fade-in">
+        <div className="source-row">
           <div className="input-group">
             <input
+              id="video-url"
+              aria-label="Video link"
               required
               type="url"
               name="url"
@@ -228,13 +250,17 @@ const Index = () => {
               onChange={(e) => setVideoUrl(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handlePlay()}
             />
-            <label className="user-label">Paste video link here...</label>
+            <label htmlFor="video-url" className="user-label">Paste video link here...</label>
           </div>
 
           <button onClick={handlePlay} className="play-button">
             <span>PLAY</span>
           </button>
 
+        </div>
+
+        <div className="action-row">
+          <div className="personal-actions">
           <button onClick={handleClear} className="delete-button" title="Clear">
             <svg viewBox="0 0 448 512" className="delete-icon">
               <path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z"></path>
@@ -248,8 +274,8 @@ const Index = () => {
             Share
           </button>
 
-          <div className="watch-later-container" onClick={handleWatchLater} title="Watch Later">
-            <div className="face">
+          <button className="watch-later-container" onClick={handleWatchLater} title="Watch Later">
+            <div className="clock-preview"><div className="face">
               <p className="v-index">II</p>
               <p className="h-index">II</p>
               <div className="hand">
@@ -258,8 +284,11 @@ const Index = () => {
                 <div className="second"></div>
               </div>
             </div>
+            </div>
             <span className="watch-later-text">Watch Later</span>
+          </button>
           </div>
+          <div className="library-actions">
 
           <button 
             onClick={handleUploadToCloud} 
@@ -289,6 +318,26 @@ const Index = () => {
             </svg>
             <span>Browse</span>
           </button>
+          </div>
+        </div>
+
+        <div className="buffer-panel" aria-label="Video buffering">
+          <div className="buffer-options" role="group" aria-label="Buffer wait time">
+            <span className="control-label">Preload</span>
+            {[{ seconds: 30, label: "30 seconds" }, { seconds: 60, label: "1 minute" }, { seconds: 300, label: "5 minutes" }].map(option => (
+              <button key={option.seconds} className={`speed-btn ${!customBuffer && bufferSeconds === option.seconds ? "active" : ""}`} aria-pressed={!customBuffer && bufferSeconds === option.seconds} onClick={() => { setCustomBuffer(false); setBufferSeconds(option.seconds); }}>{option.label}</button>
+            ))}
+            <button className={`speed-btn ${customBuffer ? "active" : ""}`} aria-pressed={customBuffer} onClick={() => setCustomBuffer(!customBuffer)}>Custom</button>
+            {customBuffer && <label className="custom-buffer-label"><input type="number" min="1" step="1" aria-label="Custom wait in seconds" value={customSeconds} onChange={e => setCustomSeconds(e.target.value)} />seconds</label>}
+            {buffer.active ? <button className="buffer-start" onClick={buffer.cancel}>Cancel buffering</button> : <button className="buffer-start" disabled={!(videoUrl.trim() || playingUrl) || isYouTubeUrl(videoUrl.trim() || playingUrl) || isSubtitleFile(videoUrl.trim() || playingUrl) || (customBuffer && !validBufferSeconds(Number(customSeconds)))} onClick={handleBuffer}>Buffer &amp; play</button>}
+          </div>
+          {(buffer.active || buffer.ahead > 0) && <div className="buffer-status" role="status">
+            <span>{buffer.active ? (buffer.remaining > 0 ? `Preloading · ${buffer.remaining}s remaining` : "Waiting for playable video…") : "Ready"}</span>
+            <span>{Math.floor(buffer.ahead)}s of video buffered{buffer.stalled ? " · Source paused loading" : ""}</span>
+            {buffer.active && <Progress aria-label="Preload wait progress" value={100 * ((bufferRequest?.seconds || 0) - buffer.remaining) / (bufferRequest?.seconds || 1)} />}
+          </div>}
+          {buffer.active && <p className="buffer-note">Loading depends on the video source and browser; the full wait may not keep downloading.</p>}
+          {isYouTubeUrl(videoUrl.trim() || playingUrl) && <p className="buffer-note">YouTube manages its own buffering.</p>}
         </div>
 
         {showPublicVideos && (
@@ -303,6 +352,7 @@ const Index = () => {
                     key={video.id} 
                     className="video-card"
                     onClick={() => {
+                      setBufferRequest(null);
                       setPlayingUrl(video.public_url);
                       setShowPublicVideos(false);
                     }}
@@ -347,7 +397,9 @@ const Index = () => {
                   key={playingUrl}
                   ref={videoRef}
                   controls
-                  autoPlay
+                  autoPlay={!bufferRequest}
+                  preload="auto"
+                  aria-label="Video player"
                   onLoadedMetadata={() => {
                     if (videoRef.current) videoRef.current.playbackRate = playbackRate;
                   }}
@@ -358,7 +410,9 @@ const Index = () => {
                 </video>
               )}
 
-              {/* Speed & skip controls (workaround when server blocks seeking) */}
+            </div>
+            <div className="player-tools">
+              {/* Playback controls */}
               {!isSubtitleFile(playingUrl) && !isYouTubeUrl(playingUrl) && (
                 <div className="speed-overlay">
                   <button className="speed-btn" onClick={() => skip(-10)} title="Back 10s">-10s</button>
@@ -369,6 +423,7 @@ const Index = () => {
                     <button
                       key={s}
                       className={`speed-btn ${playbackRate === s ? "active" : ""}`}
+                      aria-pressed={playbackRate === s}
                       onClick={() => setSpeed(s)}
                     >
                       {s}x
@@ -384,6 +439,7 @@ const Index = () => {
                     className="lang-button"
                     onClick={() => setShowLangMenu(!showLangMenu)}
                     title="Change language"
+                    aria-expanded={showLangMenu}
                   >
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="lang-icon">
                       <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" />
@@ -396,6 +452,7 @@ const Index = () => {
                       <button
                         className={`lang-menu-item ${activeLang === "Original" ? "active" : ""}`}
                         onClick={() => {
+                          setBufferRequest(null);
                           setPlayingUrl(videoUrl);
                           setActiveLang("Original");
                           setShowLangMenu(false);
@@ -408,6 +465,7 @@ const Index = () => {
                           key={track.lang}
                           className={`lang-menu-item ${activeLang === track.lang ? "active" : ""}`}
                           onClick={() => {
+                            setBufferRequest(null);
                             setPlayingUrl(track.url);
                             setActiveLang(track.lang);
                             setShowLangMenu(false);
