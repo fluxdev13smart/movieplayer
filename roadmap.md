@@ -1,4 +1,4 @@
 # Current tasks
-- [x] Reorganize link actions and player controls for desktop and mobile.
-- [x] Add timed preloading with presets, custom timing, real buffer reporting, and cancellation.
-- [x] Test buffering and check the layout in the running app.
+- [ ] Test the supplied MKV link in the running player and inspect network/playback state.
+- [ ] Fix reproducible buffering failures and add regression tests.
+- [ ] Verify working media playback, retry/cancel, and clear failure feedback.
